@@ -70,7 +70,7 @@ Auth: **not required** (same as other Quran read endpoints).
 | Field | Status | Flutter use |
 |-------|--------|-------------|
 | `textAr` / `text` | **Existing** | Plain text for the sheet body |
-| `textHtml` | **Existing** | Optional rich render; strip tags if unused |
+| `textHtml` | **Opt-in** (2026-12-02) | Sent only with `includeHtml=1`; it repeats the text as HTML |
 | `source` | **Existing** | Catalog id of the resource used |
 | `surahId` / `ayahNumber` | **Existing** | Echo of request |
 | `provider` | **Existing** (value extended) | `quran_foundation` or `qul` — do not hard-require only `quran_foundation` |

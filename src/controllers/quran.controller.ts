@@ -289,13 +289,21 @@ export const getAyahTafsirHandler = asyncHandler(async (req: Request, res: Respo
     source?: string;
     tafsirId?: string;
     id?: string;
+    includeHtml?: string;
   };
   const source = q.source ?? q.tafsirId ?? q.id;
   const surahId = Number(q.surahId);
   const ayahNumber = Number(q.ayahNumber);
-  const data = await getAyahTafsir(surahId, ayahNumber, source);
+  const { textHtml, ...data } = await getAyahTafsir(surahId, ayahNumber, source);
   const nav = await tafsirNavigationContext(surahId, ayahNumber, data.groupFromAyah, data.groupToAyah);
-  sendSuccess(res, { ...data, ...nav }, 'Quran tafsir retrieved successfully', req);
+  // `text` and `textAr` already carry the body; the HTML copy is opt-in.
+  const wantsHtml = q.includeHtml === '1' || q.includeHtml === 'true';
+  sendSuccess(
+    res,
+    { ...data, ...(wantsHtml && textHtml ? { textHtml } : {}), ...nav },
+    'Quran tafsir retrieved successfully',
+    req,
+  );
 });
 
 export const getSurahTafsirHandler = asyncHandler(async (req: Request, res: Response) => {

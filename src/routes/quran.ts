@@ -125,6 +125,8 @@ const getAyahTafsirQuerySchema = z.object({
   source: z.string().min(1).optional(),
   tafsirId: z.string().min(1).optional(),
   id: z.string().min(1).optional(),
+  // The HTML copy repeats the text; sent only to a client that renders it.
+  includeHtml: z.enum(['1', 'true', '0', 'false']).optional(),
 });
 
 const getSurahTafsirQuerySchema = z.object({
