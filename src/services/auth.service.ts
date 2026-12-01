@@ -137,7 +137,7 @@ async function createAuthResultForUser(user: {
   providerId: string | null;
   googleId: string | null;
   createdAt: Date;
-}, db: Pick<Prisma.TransactionClient, 'refreshToken'> = prisma): Promise<AuthResult> {
+}, db: Pick<Prisma.TransactionClient, 'refreshToken'> = prisma, createdAt?: Date): Promise<AuthResult> {
   const accessToken = generateAccessToken({ userId: user.id, email: user.email });
   const refreshToken = generateRefreshToken({ userId: user.id, email: user.email });
   const expiresAt = new Date(Date.now() + parseDurationToMs(env.JWT_REFRESH_EXPIRES_IN));
@@ -147,6 +147,8 @@ async function createAuthResultForUser(user: {
       tokenHash: hashRefreshToken(refreshToken),
       userId: user.id,
       expiresAt,
+      // A rotation passes the parent's revokedAt, which links child to parent.
+      ...(createdAt ? { createdAt } : {}),
     },
   });
 
@@ -291,6 +293,42 @@ export async function login(input: {
   return createAuthResultForUser(user);
 }
 
+/**
+ * A rotated refresh token may be presented again when the phone never stored
+ * its replacement: the response was lost, the app was killed mid-request, or
+ * two isolates on one phone refreshed at once. Inside this window any such
+ * repeat gets a fresh pair; after it, only while the replacement is unused.
+ */
+export const REFRESH_REUSE_WINDOW_MS = 60_000;
+
+/**
+ * Whether a revoked refresh token may still be exchanged. True only when it
+ * was revoked by a rotation (a child row was created at the same instant)
+ * and that child has not been used, signed out or revoked by a password
+ * change. Returns the child to retire when the repeat is outside the window.
+ */
+async function rotatedTokenReuse(
+  tx: Pick<Prisma.TransactionClient, 'refreshToken'>,
+  tokenHash: string,
+  userId: string,
+  now: Date,
+): Promise<{ allowed: false } | { allowed: true; retireChildId: string | null }> {
+  const parent = await tx.refreshToken.findFirst({
+    where: { tokenHash, userId, revokedAt: { not: null }, expiresAt: { gt: now } },
+    select: { revokedAt: true },
+  });
+  if (!parent?.revokedAt) return { allowed: false };
+  // The unused child created by that rotation; none once it was used,
+  // signed out, or revoked by a password change.
+  const child = await tx.refreshToken.findFirst({
+    where: { userId, createdAt: parent.revokedAt, revokedAt: null, NOT: { tokenHash } },
+    select: { id: true },
+  });
+  if (!child) return { allowed: false };
+  const withinWindow = now.getTime() - parent.revokedAt.getTime() <= REFRESH_REUSE_WINDOW_MS;
+  return { allowed: true, retireChildId: withinWindow ? null : child.id };
+}
+
 export async function refreshToken(input: { refreshToken: string }): Promise<AuthResult> {
   const payload = verifyRefreshTokenJwt(input.refreshToken);
   const tokenHash = hashRefreshToken(input.refreshToken);
@@ -298,17 +336,32 @@ export async function refreshToken(input: { refreshToken: string }): Promise<Aut
   // PostgreSQL serializes concurrent conditional updates of this token row.
   // Revocation and replacement commit together; failures preserve the old token.
   return prisma.$transaction(async (tx) => {
+    const now = new Date();
     const claimed = await tx.refreshToken.updateMany({
       where: {
         tokenHash,
         userId: payload.userId,
         revokedAt: null,
-        expiresAt: { gt: new Date() },
+        expiresAt: { gt: now },
       },
-      data: { revokedAt: new Date() },
+      data: { revokedAt: now },
     });
+    let childCreatedAt: Date | undefined = now;
     if (claimed.count !== 1) {
-      throw new AppError('Invalid or expired refresh token', HttpStatus.UNAUTHORIZED, ErrorCodes.UNAUTHORIZED);
+      const reuse = await rotatedTokenReuse(tx, tokenHash, payload.userId, now);
+      if (!reuse.allowed) {
+        throw new AppError('Invalid or expired refresh token', HttpStatus.UNAUTHORIZED, ErrorCodes.UNAUTHORIZED);
+      }
+      if (reuse.retireChildId) {
+        // The phone never received that child; retire it so the old token
+        // cannot be repeated again.
+        await tx.refreshToken.updateMany({
+          where: { id: reuse.retireChildId, revokedAt: null },
+          data: { revokedAt: now },
+        });
+      }
+      // A repeat is not a rotation of its own: the new row links to nothing.
+      childCreatedAt = undefined;
     }
     const user = await tx.user.findUnique({
       where: { id: payload.userId },
@@ -320,7 +373,7 @@ export async function refreshToken(input: { refreshToken: string }): Promise<Aut
     if (!user || !user.isActive) {
       throw new AppError('User not found', HttpStatus.UNAUTHORIZED, ErrorCodes.UNAUTHORIZED);
     }
-    return createAuthResultForUser(user, tx);
+    return createAuthResultForUser(user, tx, childCreatedAt);
   });
 }
 

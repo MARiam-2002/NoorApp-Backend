@@ -47,7 +47,13 @@ Each successful refresh returns a NEW PAIR. Persist both tokens. The consumed re
 
 Only one concurrent consumer of a refresh token succeeds. One device's normal login/rotation does not invalidate the other device's independent session. Logout revokes the supplied refresh session.
 
-There is no response-replay/grace mechanism. If refresh commits but its response is lost, retrying the old token can return 401. Do not claim uninterrupted login through every possible network/process failure, or let an HTTP retry plugin blindly replay refresh as though it were idempotent.
+Lost-response recovery (added 2026-12-02). A rotated refresh token can be exchanged again while its replacement has never been used:
+
+- Within 60 seconds of the rotation, every repeat gets a fresh pair and the first replacement stays valid. This covers two isolates on one phone (app and background task) refreshing at once.
+- After 60 seconds, one repeat is allowed: the unused replacement is revoked (the phone never received it) and a fresh pair is returned. A further repeat returns 401.
+- Once the replacement has been used, signed out, or revoked by a password change or reset, the old token returns 401 at any time.
+
+The client must still persist every new pair and keep a single refresh owner per isolate. Do not let an HTTP retry plugin replay refresh blindly.
 
 ## One shared session coordinator
 
@@ -57,7 +63,7 @@ Persist one secure-storage JSON record containing accessToken, refreshToken, exp
 
 Use a separate refresh transport without auth-refresh interception, or explicitly bypass it. Exclude login, refresh, logout, signup and password-reset routes from recursive interception. A QueuedInterceptor alone does not handle late 401 responses safely.
 
-An in-memory Future only coordinates one Dart isolate. Background FCM handlers/isolates must not independently refresh against the same secure-storage token. Route session mutations through a single owner or implement real cross-isolate coordination.
+An in-memory Future only coordinates one Dart isolate. The WorkManager task and the FCM background handler run their own isolate and can rotate the pair. Since 2026-12-02 the app reads the session from secure storage again (`TokenStorage.reloadSession`) before refreshing and before signing out, so a pair rotated by another isolate is adopted instead of spent or wiped.
 
 ## Recovery algorithm for protected requests
 
