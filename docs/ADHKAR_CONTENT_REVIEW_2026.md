@@ -379,3 +379,20 @@ sources yet).
 (fawazahmed0/hadith-api), alongside the three Sunan editions listed in part 1. Every item citing a numbered narration of
 al-Bukhari or Muslim, and the al-Kahf 39 and an-Nur 61 quotations, are re-checked by `npm run test:adhkar-catalog`; the
 migrations by `ADHKAR_TEST_DB=true npm run test:adhkar-expansion`.
+
+## Addendum 2026-12-13: repeated morning and evening items (catalog version 8)
+
+Reported by a user from the morning list (screens 15/20 and 16/20) and confirmed in the catalog:
+
+| Category | Change | Reason |
+| --- | --- | --- |
+| MORNING | «لا إله إلا الله وحده لا شريك له…» 10 times and 100 times merged into one 100-times item | Same words twice in a row. The kept item carries both virtues: the 100-times narration (al-Bukhari 3293, Muslim 2691) and «من قالها عشر مرات كان كمن أعتق أربعة أنفس من ولد إسماعيل» (al-Bukhari, Muslim). |
+| MORNING | «سبحان الله وبحمده» alone (100 times) removed | It repeats the start of the next item, «سبحان الله وبحمده، سبحان الله العظيم» (100 times). |
+| EVENING | «سبحان الله وبحمده» alone (100 times) removed | Same as the morning list. |
+
+Morning 20 → 18, evening 19 → 18, total 171 → 168. Migration `20261213090000_adhkar_morning_evening_dedupe` matches the
+rows by position, exact text and repeat count, keeps the ids of every remaining row, moves favorites of a removed item to
+the item that replaces it, leaves past daily completions with their counts (item link cleared), and aborts on any state
+other than version 7, version 8 or an empty database. The offline pack version is bumped to 8 so the app downloads the
+new lists by itself. Checked by `npm run test:adhkar-catalog` (no item in either list repeats the start of another) and
+`ADHKAR_TEST_DB=true npm run test:adhkar-dedupe`.

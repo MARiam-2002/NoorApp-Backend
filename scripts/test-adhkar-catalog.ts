@@ -18,8 +18,8 @@ import { findSahihPhrase } from './lib/sahihayn-lookup';
 const DAILY_WIRD_ITEM_GOAL = 8;
 
 const EXPECTED_COUNTS: Record<AdhkarCategoryKey, number> = {
-  MORNING: 20,
-  EVENING: 19,
+  MORNING: 18,
+  EVENING: 18,
   BEFORE_SLEEP: 11,
   ENTERING_MOSQUE: 10,
   AFTER_PRAYER: 12,
@@ -62,7 +62,7 @@ for (const key of keys) {
   assert.equal(new Set(texts).size, texts.length, `${key} has no duplicate texts`);
   total += items.length;
 }
-assert.equal(total, 171);
+assert.equal(total, 168);
 assert.equal(ADHKAR_CATALOG_TOTAL_ITEMS, total);
 assert.ok(ADHKAR_CATALOG_ITEMS.GENERAL_WIRD.length >= DAILY_WIRD_ITEM_GOAL, 'daily wird goal is reachable');
 assert.ok(ADHKAR_STATIC_CATALOG_VERSION >= 2, 'catalog version bumped after the 2026 review');
@@ -112,7 +112,8 @@ const removals = ADHKAR_CORRECTIONS_2026.filter((rule) => rule.remove).length;
 assert.equal(removals, 22);
 const ADDED_2026_11 = 16; // morning and evening additions, migration 20261112090000
 const EXPANSION_2026_11 = 62; // new categories and appended items, migration 20261112100100
-assert.equal(total - ADDED_2026_11 - EXPANSION_2026_11 + removals, 115, 'legacy catalog minus reviewed removals plus the 2026-11 additions');
+const DEDUPED_2026_12 = 3; // repeated morning/evening items merged or removed, migration 20261213090000
+assert.equal(total - ADDED_2026_11 - EXPANSION_2026_11 + DEDUPED_2026_12 + removals, 115, 'legacy catalog minus reviewed removals plus the 2026-11 additions');
 
 // 2026-11 additions: wording copied from the narration. Bukhari/Muslim items are re-checked here against the pinned
 // editions; the Sunan items were checked against pinned fawazahmed0 editions when added (hashes in the review doc).
@@ -160,6 +161,21 @@ const baqarahEnd = all.filter(i => i.referenceAr.startsWith('آخر آيتين �
 assert.equal(baqarahEnd.length, 1);
 assert.equal(normalizeVerse(baqarahEnd[0]!.textAr), normalizeVerse(`${verseText(2, 285)} ${verseText(2, 286)}`), 'al-Baqarah 285-286 verbatim');
 assert.ok(ADHKAR_STATIC_CATALOG_VERSION >= 5, 'added items must invalidate the older offline pack');
+assert.ok(ADHKAR_STATIC_CATALOG_VERSION >= 8, 'the 2026-12 dedupe must invalidate the older offline pack');
+
+// 2026-12 dedupe: no item repeats another inside the morning or evening list, including a short form that is the
+// start of a longer item ("سبحان الله وبحمده" next to "سبحان الله وبحمده، سبحان الله العظيم"), and the
+// 10-times and 100-times "لا إله إلا الله وحده" are one 100-times item carrying both virtues.
+for (const key of ['MORNING', 'EVENING'] as const) {
+  const list = ADHKAR_CATALOG_ITEMS[key];
+  for (const a of list) for (const b of list) {
+    if (a !== b) assert.ok(!textMatchesPrefix(b.textAr, a.textAr), `${key}: #${a.orderInCategory} repeats the start of #${b.orderInCategory}`);
+  }
+}
+const morningTahlil = ADHKAR_CATALOG_ITEMS.MORNING.filter(i => textMatchesPrefix(i.textAr, 'لا إله إلا الله وحده لا شريك له'));
+assert.equal(morningTahlil.length, 1, 'MORNING: one tahlil item');
+assert.equal(morningTahlil[0]!.repeatCount, 100);
+assert.ok(morningTahlil[0]!.benefitAr!.includes('عشر مرات') && normalizeVerse(morningTahlil[0]!.benefitAr!).includes('عشر رقاب'), 'MORNING tahlil keeps both virtues');
 for (const key of ['MORNING', 'EVENING'] as const) {
   assert.ok(ADHKAR_CATALOG_ITEMS[key].some(i => i.referenceAr.startsWith('سيد الاستغفار')), `${key}: sayyid al-istighfar`);
   assert.ok(ADHKAR_CATALOG_ITEMS[key].filter(i => i.referenceAr.includes('ضعّف الألباني')).length === 2, `${key}: graded references stated`);

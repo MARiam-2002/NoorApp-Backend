@@ -48,7 +48,7 @@ async function main() {
       // Enum migration: idempotent, adds exactly the new keys.
       // A prepared statement takes one command, so run the migration's ALTER TYPE lines one by one (twice: idempotent).
       for (let i = 0; i < 2; i++) for (const stmt of ENUM_STATEMENTS) await tx.$executeRawUnsafe(stmt);
-      const labels = (await tx.$queryRawUnsafe(`SELECT e.enumlabel AS l FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
+      const labels = (await tx.$queryRawUnsafe(`SELECT e.enumlabel::text AS l FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
         JOIN pg_namespace n ON n.oid = t.typnamespace WHERE t.typname = 'DhikrCategoryKey' AND n.nspname = $1 ORDER BY e.enumsortorder`, schema)).map((r: any) => r.l);
       assert.deepEqual(labels, [...OLD_KEYS, ...NEW_KEYS]);
     }, { timeout: 60000 });

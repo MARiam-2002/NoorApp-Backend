@@ -1,6 +1,7 @@
 /**
  * Checks the 2026-11-12 morning/evening additions migration in an isolated PostgreSQL schema:
- * a database holding the previous reviewed rows (12 morning, 11 evening) ends up exactly equal to the catalog,
+ * a database holding the previous reviewed rows (12 morning, 11 evening) ends up exactly equal to catalog version 7
+ * (later trimmed to 18/18 by migration 20261213090000, see test-adhkar-dedupe-migration.ts),
  * existing rows keep their ids, a second run changes nothing, an empty database is left alone, and an unexpected
  * item count aborts. All changes are rolled back.
  *
@@ -10,7 +11,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { prisma } from '../src/lib/prisma';
-import { ADHKAR_CATALOG_ITEMS } from '../src/shared/data/adhkar-catalog';
+import { adhkarVersion7 } from './lib/adhkar-catalog-v7';
 
 const SQL = readFileSync('prisma/migrations/20261112090000_adhkar_morning_evening_additions/migration.sql', 'utf8');
 
@@ -45,7 +46,7 @@ async function main() {
       for (const key of ['MORNING', 'EVENING'] as const) {
         await tx.$executeRawUnsafe(`INSERT INTO "dhikr_categories" ("id", "key", "totalItems") VALUES ($1, $2, $3)`, `cat-${key}`, key, Object.keys(MOVED[key]).length);
         for (const [oldOrder, newOrder] of Object.entries(MOVED[key])) {
-          const item = ADHKAR_CATALOG_ITEMS[key][newOrder - 1]!;
+          const item = adhkarVersion7(key)[newOrder - 1]!;
           const ref = (OLD_REF[key] as Record<number, string>)[newOrder] ?? item.referenceAr;
           await tx.$executeRawUnsafe(`INSERT INTO "dhikr_items" ("id", "categoryId", "orderInCategory", "textAr", "repeatCount", "referenceAr", "benefitAr") VALUES ($1, $2, $3, $4, $5, $6, $7)`,
             `old-${key}-${oldOrder}`, `cat-${key}`, Number(oldOrder), item.textAr, item.repeatCount, ref, item.benefitAr);
@@ -57,7 +58,7 @@ async function main() {
       const rows = await snapshot();
       for (const key of ['MORNING', 'EVENING'] as const) {
         const got = rows.filter(r => r.key === key);
-        const want = ADHKAR_CATALOG_ITEMS[key];
+        const want = adhkarVersion7(key);
         assert.equal(got.length, want.length, `${key} count`);
         got.forEach((r, i) => {
           const w = want[i]!;
@@ -79,7 +80,7 @@ async function main() {
       // 4) Unexpected state aborts instead of guessing.
       await tx.$executeRawUnsafe(`DELETE FROM "dhikr_items" WHERE "categoryId" = 'cat-EVENING' AND "orderInCategory" = 19`);
       await assert.rejects(tx.$executeRawUnsafe(SQL), /expected 12 morning and 11 evening/);
-      console.log('Adhkar additions migration checks passed: empty DB untouched, 12/11 → 20/19 equal to the catalog, ids kept, idempotent, unexpected state aborts. Rolled back.');
+      console.log('Adhkar additions migration checks passed: empty DB untouched, 12/11 → 20/19 equal to catalog version 7, ids kept, idempotent, unexpected state aborts. Rolled back.');
       throw rollback;
     }, { timeout: 60000 });
   } catch (e) {
