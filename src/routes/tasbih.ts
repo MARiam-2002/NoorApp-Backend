@@ -28,6 +28,7 @@ const DhikrEnum = z.enum([
 
 const incrementTasbihSchema = z.object({
   amount: z.coerce.number().int().min(1).max(1000).default(1).optional(),
+  dhikr: DhikrEnum.optional(),
 });
 
 const changeDhikrSchema = z.object({
@@ -72,6 +73,7 @@ tasbihRouter.get('/garden', asyncHandler(async (req, res) => {
  *       - `currentDhikrCount`: عدد مرات التكرار للذكر الحالي
  *       - `dailyGoal`: عدد التسبيحات المستهدف اليوم (افتراضي 99 أو حسب الإعدادات)
  *       - `lastDhikrChangeAt`: تاريخ آخر تغيير للذكر
+ *       - `perDhikr`: عدد كل ذكر على حدة: `today` ما قيل اليوم (لا يتأثر بتصفير العداد) و`total` منذ بدأ العدّ لكل ذكر
  *
  *       هذا الاستدعاء هو الاستدعاء الأولي عند فتح شاشة المسبحة داخل تطبيق Flutter.
  *     security:
@@ -102,6 +104,9 @@ tasbihRouter.get('/garden', asyncHandler(async (req, res) => {
  *                 dailyGoal: 99
  *                 progressPercent: 57.58
  *                 lastDhikrChangeAt: '2026-07-27T09:15:30.000Z'
+ *                 perDhikr:
+ *                   - { dhikr: SUBHAN_ALLAH, dhikrAr: سبحان الله, dhikrEn: Glory be to Allah, today: 57, total: 640 }
+ *                   - { dhikr: ALHAMDULILLAH, dhikrAr: الحمد لله, dhikrEn: All praise is due to Allah, today: 99, total: 310 }
  *               meta: null
  *               timestamp: '2026-07-27T10:30:00.000Z'
  *       401:
@@ -223,6 +228,11 @@ tasbihRouter.get(
  *               summary: زيادة بخمس (مثال ثانوي)
  *               value:
  *                 amount: 5
+ *             offline:
+ *               summary: عدّات ذكر معيّن أُرسلت بعد عودة الاتصال
+ *               value:
+ *                 amount: 12
+ *                 dhikr: SUBHAN_ALLAH
  *     responses:
  *       200:
  *         description: تم زيادة العداد بنجاح

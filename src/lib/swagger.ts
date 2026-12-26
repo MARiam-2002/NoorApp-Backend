@@ -681,6 +681,12 @@ function buildSwaggerSpec() {
               example: 1,
               description: 'كمية الزيادة (افتراضي 1). تؤثر على كل من todayCount و currentDhikrCount بنفس الوقت.',
             },
+            dhikr: {
+              type: 'string',
+              enum: ['SUBHAN_ALLAH', 'ALHAMDULILLAH', 'LA_ILAHA_ILLA_ALLAH', 'ALLAHU_AKBAR', 'ASTAGHFIRULLAH', 'LA_HAWLA_WA_LA_QUWWATA_ILLA_BILLAH', 'SUBHAN_ALLAHI_WA_BIHAMDIHI', 'LA_ILAHA_ILLA_ALLAH_WAHDAHU', 'SUBHAN_ALLAHI_WA_BIHAMDIHI_SUBHAN_ALLAHI_L_AZIM'],
+              example: 'SUBHAN_ALLAH',
+              description: 'الذكر الذي عُدّ (اختياري؛ افتراضياً الذكر المختار). يُحسب في عدد هذا الذكر دون تغيير الذكر المختار.',
+            },
           },
           example: { amount: 1 },
         },

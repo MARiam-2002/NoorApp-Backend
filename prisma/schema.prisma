@@ -116,6 +116,7 @@ model User {
   refreshTokens           RefreshToken[]
   tasbihLogs              TasbihLog[]
   tasbihResetHistory      TasbihResetHistory[]
+  tasbihDhikrCounts       TasbihDhikrCount[]
   userTasbihs             UserTasbih[]
   adhkarFavorites         AdhkarFavorite[]
   adhkarResumeMarks       AdhkarResumeMark[]
@@ -684,6 +685,22 @@ model TasbihLog {
   @@unique([userId, date])
   @@index([userId, date])
   @@map("tasbih_logs")
+}
+
+/// How many times each phrase was said on a day (the daily log only knows the day's total).
+/// Resetting the counter does not change these rows.
+model TasbihDhikrCount {
+  id        String      @id @default(uuid())
+  userId    String
+  date      DateTime    @db.Date
+  dhikr     TasbihDhikr
+  count     Int         @default(0)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date, dhikr])
+  @@map("tasbih_dhikr_counts")
 }
 
 model TasbihResetHistory {

@@ -16,7 +16,9 @@ async function main() {
   const original = { user: prisma.user.findUnique, upsert: prisma.tasbihLog.upsert,
     update: prisma.tasbihLog.update, aggregate: prisma.tasbihLog.aggregate,
     progress: prisma.dailyProgress.findMany, progressOne: prisma.dailyProgress.findUnique, prayers: prisma.prayerCompletion.findMany,
-    challenges: prisma.challengeCompletion.findMany, khatmah: prisma.khatmah.findUnique };
+    challenges: prisma.challengeCompletion.findMany, khatmah: prisma.khatmah.findUnique,
+    transaction: prisma.$transaction, dhikrUpsert: prisma.tasbihDhikrCount.upsert,
+    dhikrGroup: prisma.tasbihDhikrCount.groupBy, dhikrMany: prisma.tasbihDhikrCount.findMany };
   let timezone = 'Africa/Cairo';
   const rows = new Map<string, any>();
   rows.set('2026-10-23', { id: 'past', date: new RealDate('2026-10-23'), dhikr: 'SUBHAN_ALLAH', count: 80, totalAllTime: 100 });
@@ -39,11 +41,17 @@ async function main() {
       assert.equal(where.userId, 'audit');
       return { _sum: { totalAllTime: [...rows.values()].reduce((sum, r) => sum + r.totalAllTime, 0) } };
     }) as any;
+    const said: any[] = [];
+    prisma.$transaction = (async (steps: any[]) => Promise.all(steps)) as any;
+    prisma.tasbihDhikrCount.upsert = (async ({ create }: any) => { said.push(create); return create; }) as any;
+    prisma.tasbihDhikrCount.groupBy = (async () => []) as any;
+    prisma.tasbihDhikrCount.findMany = (async () => []) as any;
     const cairo = await getTodayTasbih('audit');
     assert.equal(cairo.date!.toISOString().slice(0, 10), '2026-10-24');
     assert.equal(cairo.count, 0);
     assert.equal(cairo.totalAllTime, 100, 'new day must not erase lifetime total');
     assert.equal((await incrementTasbih('audit', 5)).totalAllTime, 105);
+    assert.deepEqual(said.map(s => [s.date.toISOString().slice(0, 10), s.count]), [['2026-10-24', 5]], 'taps are also kept per phrase, on the local day');
     const reset = await resetTasbih('audit');
     assert.equal(reset.count, 0);
     assert.equal(reset.totalAllTime, 105, 'reset only resets today count');
@@ -98,6 +106,8 @@ async function main() {
     globalThis.Date = RealDate;
     prisma.user.findUnique = original.user; prisma.tasbihLog.upsert = original.upsert;
     prisma.tasbihLog.update = original.update; prisma.tasbihLog.aggregate = original.aggregate;
+    prisma.$transaction = original.transaction; prisma.tasbihDhikrCount.upsert = original.dhikrUpsert;
+    prisma.tasbihDhikrCount.groupBy = original.dhikrGroup; prisma.tasbihDhikrCount.findMany = original.dhikrMany;
     prisma.dailyProgress.findMany = original.progress; prisma.dailyProgress.findUnique = original.progressOne; prisma.prayerCompletion.findMany = original.prayers;
     prisma.challengeCompletion.findMany = original.challenges; prisma.khatmah.findUnique = original.khatmah;
   }

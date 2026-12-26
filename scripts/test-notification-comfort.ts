@@ -4,6 +4,7 @@
  *  - a repeated reminder folds into the unread one of the same kind (repeatCount) instead of a new row
  *  - old notifications are pruned (read > 30 days, any > 90 days)
  *  - GET /tasbih/summary: totals, average, best day, streak, per dhikr, zero-filled days
+ *  - Tasbih count per phrase: right phrase, offline taps, reset, history, days before the detail existed
  *  - the Madani reader page falls back to the seeded text when the content provider fails
  *
  *   NOTIFY_TEST_DB=true npx tsx scripts/test-notification-comfort.ts
@@ -60,7 +61,7 @@ async function main() {
   const { getQuietHours, updateQuietHours, userIsInQuietHours } = await import('../src/services/notification-quiet-hours.service');
   const { createNotification, listNotifications, pruneOldNotifications, markAllAsRead } = await import('../src/services/notification.service');
   const { sendPushToUser } = await import('../src/services/device.service');
-  const { getTasbihSummary } = await import('../src/services/tasbih.service');
+  const { getTasbihSummary, getTodayTasbih, getTasbihHistory, incrementTasbih, changeDhikr, resetTasbih } = await import('../src/services/tasbih.service');
 
   const id = randomUUID();
   const stamp = Date.now();
@@ -148,6 +149,42 @@ async function main() {
     await assert.rejects(getTasbihSummary(id, 0, now), (e: any) => e.statusCode === 400);
     await assert.rejects(getTasbihSummary(id, 400, now), (e: any) => e.statusCode === 400);
 
+    // Count per phrase: «how many times did I say سبحان الله?»
+    await prisma.tasbihLog.deleteMany({ where: { userId: id } });
+    const counts = (rows: Array<{ dhikr: string; today: number; total: number }> | undefined) => rows?.map(r => [r.dhikr, r.today, r.total]);
+    assert.deepEqual((await getTodayTasbih(id)).perDhikr, [], 'nothing said yet');
+    await changeDhikr(id, 'SUBHAN_ALLAH');
+    await incrementTasbih(id, 33);
+    await changeDhikr(id, 'ALHAMDULILLAH');
+    await incrementTasbih(id, 10);
+    // Taps made offline on another phrase arrive late: they count for that phrase and do not change the selection.
+    const late = await incrementTasbih(id, 5, 'SUBHAN_ALLAH');
+    assert.equal(late.currentDhikr, 'ALHAMDULILLAH');
+    assert.equal(late.count, 48);
+    let mine = await getTodayTasbih(id);
+    assert.deepEqual(counts(mine.perDhikr), [['SUBHAN_ALLAH', 38, 38], ['ALHAMDULILLAH', 10, 10]]);
+    await resetTasbih(id);
+    mine = await getTodayTasbih(id);
+    assert.equal(mine.count, 0);
+    assert.deepEqual(counts(mine.perDhikr), [['SUBHAN_ALLAH', 38, 38], ['ALHAMDULILLAH', 10, 10]], 'reset does not erase what was said');
+    assert.deepEqual(
+      (await getTasbihSummary(id, 7)).perDhikr.map(p => [p.dhikr, p.total]),
+      [['SUBHAN_ALLAH', 38], ['ALHAMDULILLAH', 10]],
+      'the day is split by phrase, not given to the last one selected',
+    );
+    const twoDaysAgo = new Date(mine.date!.getTime() - 2 * day);
+    await prisma.tasbihLog.create({ data: { userId: id, date: twoDaysAgo, dhikr: 'ALLAHU_AKBAR', count: 7, totalAllTime: 7 } });
+    const history = await getTasbihHistory(id, 10);
+    assert.deepEqual(history.map(h => h.dhikrStats.map(s => [s.dhikr, s.count])), [[['SUBHAN_ALLAH', 38], ['ALHAMDULILLAH', 10]], []]);
+    assert.deepEqual(
+      (await getTasbihSummary(id, 7)).perDhikr.map(p => [p.dhikr, p.total]),
+      [['SUBHAN_ALLAH', 38], ['ALHAMDULILLAH', 10], ['ALLAHU_AKBAR', 7]],
+      'a day before the detail existed keeps its selected phrase',
+    );
+    assert.deepEqual(counts((await getTodayTasbih(id)).perDhikr), [['SUBHAN_ALLAH', 38, 38], ['ALHAMDULILLAH', 10, 10]]);
+    await Promise.all(Array.from({ length: 8 }, () => incrementTasbih(id, 1, 'ALLAHU_AKBAR')));
+    assert.equal((await getTodayTasbih(id)).perDhikr!.find(p => p.dhikr === 'ALLAHU_AKBAR')!.total, 8, 'simultaneous taps are all kept');
+
     // Reader fallback: the seeded Madani text answers a page when the provider is unavailable.
     const { localMadaniPage } = await import('../src/services/mushaf.service');
     const p1 = await localMadaniPage(1);
@@ -160,7 +197,7 @@ async function main() {
     }
     assert.equal(await localMadaniPage(9999), null);
 
-    console.log('notification comfort DB checks: ALL PASSED (quiet hours, collapse, retention, tasbih summary)');
+    console.log('notification comfort DB checks: ALL PASSED (quiet hours, collapse, retention, tasbih summary and count per phrase)');
   } finally {
     await prisma.notification.deleteMany({ where: { userId: id } });
     await prisma.tasbihLog.deleteMany({ where: { userId: id } });

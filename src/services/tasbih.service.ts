@@ -270,6 +270,16 @@ export type ContractTasbih = {
   id?: string;
   date?: Date;
   totalAllTime?: number;
+  /** Only on GET /tasbih/today: what was said of each phrase, today and since counting per phrase began. */
+  perDhikr?: TasbihPerDhikr[];
+};
+
+export type TasbihPerDhikr = {
+  dhikr: string;
+  dhikrAr: string;
+  dhikrEn: string;
+  today: number;
+  total: number;
 };
 
 function toContractTasbih(log: {
@@ -319,11 +329,39 @@ async function withLifetimeTotal(userId: string, log: Parameters<typeof toContra
 }
 
 export async function getTodayTasbih(userId: string): Promise<ContractTasbih> {
-  const tasbihLog = await getOrCreateToday(userId);
-  return withLifetimeTotal(userId, tasbihLog);
+  const { date } = await getUserLocalCalendarDay(userId);
+  const tasbihLog = await getOrCreateToday(userId, date);
+  const [today, perDhikr] = await Promise.all([
+    withLifetimeTotal(userId, tasbihLog),
+    getPerDhikrCounts(userId, date),
+  ]);
+  return { ...today, perDhikr };
 }
 
-export async function incrementTasbih(userId: string, amount = 1): Promise<ContractTasbih> {
+/** Phrases said at least once, most said first. */
+async function getPerDhikrCounts(userId: string, today: Date): Promise<TasbihPerDhikr[]> {
+  const [totals, todayRows] = await Promise.all([
+    prisma.tasbihDhikrCount.groupBy({ by: ['dhikr'], where: { userId }, _sum: { count: true } }),
+    prisma.tasbihDhikrCount.findMany({ where: { userId, date: today }, select: { dhikr: true, count: true } }),
+  ]);
+  const todayBy = new Map(todayRows.map((r) => [r.dhikr, r.count]));
+  return totals
+    .map((t) => ({
+      dhikr: t.dhikr,
+      dhikrAr: getDhikrArName(t.dhikr),
+      dhikrEn: getDhikrEnName(t.dhikr),
+      today: todayBy.get(t.dhikr) ?? 0,
+      total: t._sum.count ?? 0,
+    }))
+    .filter((t) => t.total > 0)
+    .sort((a, b) => b.total - a.total);
+}
+
+/**
+ * `dhikr` is the phrase that was tapped. Without it (older apps) the taps go to the day's selected phrase.
+ * Sending it keeps offline taps on the right phrase even if they arrive after the user moved to another one.
+ */
+export async function incrementTasbih(userId: string, amount = 1, dhikr?: TasbihDhikr): Promise<ContractTasbih> {
   if (amount <= 0) {
     throw new AppError(
       'Amount must be greater than zero',
@@ -335,13 +373,21 @@ export async function incrementTasbih(userId: string, amount = 1): Promise<Contr
   const { date } = await getUserLocalCalendarDay(userId);
   const current = await getOrCreateToday(userId, date);
 
-  const tasbihLog = await prisma.tasbihLog.update({
-    where: { id: current.id },
-    data: {
-      count: { increment: amount },
-      totalAllTime: { increment: amount },
-    },
-  });
+  const said = dhikr ?? current.dhikr;
+  const [tasbihLog] = await prisma.$transaction([
+    prisma.tasbihLog.update({
+      where: { id: current.id },
+      data: {
+        count: { increment: amount },
+        totalAllTime: { increment: amount },
+      },
+    }),
+    prisma.tasbihDhikrCount.upsert({
+      where: { userId_date_dhikr: { userId, date, dhikr: said } },
+      create: { userId, date, dhikr: said, count: amount },
+      update: { count: { increment: amount } },
+    }),
+  ]);
 
   return withLifetimeTotal(userId, tasbihLog);
 }
@@ -384,12 +430,29 @@ export async function getTasbihHistory(userId: string, limit = 30) {
     take: limit,
   });
 
+  const oldest = history[history.length - 1];
+  const details = oldest
+    ? await prisma.tasbihDhikrCount.findMany({
+        where: { userId, date: { gte: oldest.date } },
+        orderBy: { count: 'desc' },
+      })
+    : [];
+  const statsByDay = new Map<string, Array<{ dhikr: string; dhikrAr: string; dhikrEn: string; count: number }>>();
+  for (const d of details) {
+    const key = dayKeyOf(d.date);
+    const stats = statsByDay.get(key) ?? [];
+    stats.push({ dhikr: d.dhikr, dhikrAr: getDhikrArName(d.dhikr), dhikrEn: getDhikrEnName(d.dhikr), count: d.count });
+    statsByDay.set(key, stats);
+  }
+
   return history.map((log) => ({
     id: log.id,
     date: log.date,
     dhikr: log.dhikr,
     count: log.count,
     totalAllTime: log.totalAllTime,
+    /** Empty for days before counting per phrase began. */
+    dhikrStats: statsByDay.get(dayKeyOf(log.date)) ?? [],
   }));
 }
 
@@ -415,6 +478,8 @@ const dayKeyOf = (d: Date) => d.toISOString().slice(0, 10);
 /**
  * Totals for the last `days` days ending today in the user's timezone (missing days count as 0).
  * A day's figure is what was said that day, even if the counter was reset (totalAllTime per row).
+ * Each phrase's total comes from the per-phrase rows; what a day has beyond them (days before those rows existed) goes
+ * to the phrase that was selected that day.
  * The streak counts back from today, or from yesterday if nothing has been said yet today.
  */
 export async function getTasbihSummary(userId: string, days = 7, now = new Date()): Promise<TasbihSummary> {
@@ -425,8 +490,9 @@ export async function getTasbihSummary(userId: string, days = 7, now = new Date(
   const dayMs = 24 * 60 * 60 * 1000;
   const from = new Date(today.getTime() - (days - 1) * dayMs);
   const streakFrom = new Date(today.getTime() - 400 * dayMs);
-  const [rows, streakRows, lifetime] = await Promise.all([
+  const [rows, details, streakRows, lifetime] = await Promise.all([
     prisma.tasbihLog.findMany({ where: { userId, date: { gte: from, lte: today } }, orderBy: { date: 'asc' } }),
+    prisma.tasbihDhikrCount.findMany({ where: { userId, date: { gte: from, lte: today } } }),
     prisma.tasbihLog.findMany({
       where: { userId, date: { gte: streakFrom, lte: today }, totalAllTime: { gt: 0 } },
       select: { date: true },
@@ -445,7 +511,16 @@ export async function getTasbihSummary(userId: string, days = 7, now = new Date(
   const active = perDay.filter(d => d.count > 0);
   const best = active.reduce<{ date: string; count: number } | null>((b, d) => (!b || d.count > b.count ? { date: d.date, count: d.count } : b), null);
   const dhikrTotals = new Map<string, number>();
-  for (const d of active) if (d.dhikr) dhikrTotals.set(d.dhikr, (dhikrTotals.get(d.dhikr) ?? 0) + d.count);
+  const detailedByDay = new Map<string, number>();
+  const addTo = (map: Map<string, number>, key: string, n: number) => map.set(key, (map.get(key) ?? 0) + n);
+  for (const d of details) {
+    addTo(dhikrTotals, d.dhikr, d.count);
+    addTo(detailedByDay, dayKeyOf(d.date), d.count);
+  }
+  for (const d of active) {
+    const rest = d.count - (detailedByDay.get(d.date) ?? 0);
+    if (d.dhikr && rest > 0) addTo(dhikrTotals, d.dhikr, rest);
+  }
 
   const said = new Set(streakRows.map(r => dayKeyOf(r.date)));
   let cursor = said.has(dayKeyOf(today)) ? today : new Date(today.getTime() - dayMs);

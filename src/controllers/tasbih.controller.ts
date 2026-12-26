@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import type { TasbihDhikr } from '@prisma/client';
 import { asyncHandler } from '../middleware/common';
 import { sendSuccess } from '../shared/utils/response';
 import { HttpStatus } from '../config';
@@ -78,8 +79,8 @@ export const getTodayHandler = asyncHandler(async (req: Request, res: Response) 
 
 export const incrementHandler = asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!.sub;
-  const { amount } = req.body as { amount?: number };
-  const result = await incrementTasbih(userId, amount ?? 1);
+  const { amount, dhikr } = req.body as { amount?: number; dhikr?: TasbihDhikr };
+  const result = await incrementTasbih(userId, amount ?? 1, dhikr);
   sendSuccess(res, enrichTasbihResponse(result), 'Tasbih incremented successfully', req);
 });
 

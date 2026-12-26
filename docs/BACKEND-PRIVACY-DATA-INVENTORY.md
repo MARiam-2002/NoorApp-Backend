@@ -110,6 +110,7 @@ Registration logs include `userId` and `tokenFingerprint` (first 8 chars) via Wi
 | Stance answers | `StanceAnswer` | `situationId`, `selectedOptionKey`, `isCorrect`, `pointsAwarded` | Yes | Yes | “موقفك إيه؟” | Per situation | Yes (religious quiz) | No | Cascade | No | `DELETE /auth/me` |
 | Stance catalog | `StanceSituation` | texts, rulings, sources | Seed/content | Yes | Feature content | N/A | No | No | Not user-owned | No | N/A |
 | Tasbih logs | `TasbihLog` | `date`, `dhikr`, `count`, `totalAllTime` | Yes | Yes | Digital tasbih | Per day | Yes | No | Cascade | No | `DELETE /auth/me` |
+| Tasbih count per phrase | `TasbihDhikrCount` | `date`, `dhikr`, `count` | Yes | Yes | How many times each phrase was said | Per day and phrase | Yes | No | Cascade | No | `DELETE /auth/me` |
 | Tasbih reset history | `TasbihResetHistory` | `countBeforeReset`, `date` | Derived | Yes | History | Optional rows | Yes | No | Cascade | No | `DELETE /auth/me` |
 | Custom tasbih phrases | `UserTasbih` | `text`, `count`, `sortOrder` | Yes | Yes | Personal dhikr list | Optional | Yes | No | Cascade | No | `DELETE /auth/me` |
 | Daily dhikr completions | `DailyDhikrCompletion` | category/item, `countDone`, `date` | Yes | Yes | Adhkar progress | Per day/item | Yes | No | Cascade | No | `DELETE /auth/me` |
