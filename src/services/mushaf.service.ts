@@ -10,7 +10,7 @@ import { getWarshCapability } from './warsh-content.service';
 export const editionIdSchema = z.enum(['madani-hafs', 'indopak-hafs', 'warsh-nafi']);
 export type EditionId = z.infer<typeof editionIdSchema>;
 const definitions = [
-  { id: 'madani-hafs', nameEn: 'Madani · Hafs', nameAr: 'المدينة · حفص', riwayah: 'hafs', script: 'uthmani', pages: 604, mushafId: 4, field: 'text_uthmani' },
+  { id: 'madani-hafs', nameEn: 'Madani · Hafs', nameAr: 'المدينة · حفص', riwayah: 'hafs', script: 'uthmani', pages: 604, mushafId: 4, field: 'text_qpc_hafs' },
   { id: 'indopak-hafs', nameEn: 'Indo-Pak · Hafs (604 pages)', nameAr: 'الهندي الباكستاني · حفص (٦٠٤ صفحات)', riwayah: 'hafs', script: 'indopak', pages: 604, mushafId: 3, field: 'text_indopak' },
   { id: 'warsh-nafi', nameEn: 'Warsh · Nafi', nameAr: 'ورش · نافع', riwayah: 'warsh', script: 'uthmani-warsh', pages: null, mushafId: null, field: null },
 ] as const;
@@ -87,10 +87,19 @@ function edition(id: EditionId) {
   if (id === 'warsh-nafi' && !d.pageReadingAvailable) throw new AppError('Warsh uses surah/ayah routes; matching printed pages are not installed', 409, ErrorCodes.VALIDATION_ERROR);
   return d;
 }
-type QfVerse = { verse_key: string; verse_number: number; text_uthmani?: string; text_indopak?: string; juz_number?: unknown; hizb_number?: unknown; rub_el_hizb_number?: unknown };
+type QfVerse = { verse_key: string; verse_number: number; text_qpc_hafs?: string; text_indopak?: string; juz_number?: unknown; hizb_number?: unknown; rub_el_hizb_number?: unknown };
 type QfPage = { verses: QfVerse[]; pagination: { next_page: number | null; total_records: number } };
 // Bounded process cache for public content only. Never persist API responses as an offline corpus.
 const pageCache = new Map<string, { expires: number; data: unknown }>();
+/**
+ * Madani Hafs is served as the King Fahd Complex (QPC) Hafs text: the encoding the app's bundled
+ * "KFGQPC HAFS Uthmanic Script" font is built for, so every mark sits as in the printed Madinah Mushaf
+ * (sukun as the head of khah, the round sign over always-silent letters, open tanween). The provider
+ * appends the verse number after a no-break space; the reader draws its own numbered medallion.
+ */
+export function qpcVerseText(text: string | undefined): string | undefined {
+  return text?.replace(/[\s\u00a0]*[\u0660-\u0669\u06f0-\u06f9]+\s*$/u, '').trim();
+}
 const pending = new Map<string, Promise<any>>();
 /** Seeded Uthmani text for one Madani page (null when the page is not seeded). */
 export async function localMadaniPage(page: number) {
@@ -125,7 +134,7 @@ export async function getMushafPage(id: EditionId, page: number): Promise<any> {
         for (const v of response.verses) {
           const [surah, ayah] = v.verse_key.split(':').map(Number);
           if (v.verse_number !== ayah) throw new Error('Invalid verse identifier');
-          verses.push(verseSchema.parse({ key: v.verse_key, surah, ayah, text: d.field === 'text_indopak' ? v.text_indopak : v.text_uthmani,
+          verses.push(verseSchema.parse({ key: v.verse_key, surah, ayah, text: d.field === 'text_indopak' ? v.text_indopak : qpcVerseText(v.text_qpc_hafs),
           juz: optionalIndex(v.juz_number, 30), hizb: optionalIndex(v.hizb_number, 60), rubElHizb: optionalIndex(v.rub_el_hizb_number, 240) }));
         }
         const next: number | null = response.pagination.next_page;

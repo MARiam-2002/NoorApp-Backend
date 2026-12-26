@@ -16,8 +16,11 @@ async function main() {
       const p = new URL(url).searchParams.get('page_number');
       return new Response(JSON.stringify({ pages: { [p!]: { first_verse_key: '1:1', last_verse_key: '1:1' } } }));
     }
-    const text = url.includes('mushaf=3') ? 'بِسۡمِ اللهِ' : 'بِسْمِ ٱللَّهِ';
-    return new Response(JSON.stringify({ verses: [{ verse_key: '1:1', verse_number: 1, text_uthmani: text, text_indopak: text }], pagination: { next_page: null, total_records: 1 } }));
+    const indopak = url.includes('mushaf=3');
+    if (!indopak) assert.equal(new URL(url).searchParams.get('fields'), 'text_qpc_hafs', 'Madani Hafs asks for the QPC Hafs text');
+    // QPC Hafs text arrives with the verse number after a no-break space; the reader draws its own medallion.
+    const verse = indopak ? { text_indopak: 'بِسۡمِ اللهِ' } : { text_qpc_hafs: 'بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ\u00a0١' };
+    return new Response(JSON.stringify({ verses: [{ verse_key: '1:1', verse_number: 1, ...verse }], pagination: { next_page: null, total_records: 1 } }));
   }) as typeof fetch;
   const query = prisma.$queryRaw; const execute = prisma.$executeRaw;
   let stored: any = null;
@@ -36,6 +39,7 @@ async function main() {
     assert.deepEqual(first, duplicate); assert.equal(providerCalls, 2);
     const madani = await getMushafPage('madani-hafs', 1);
     assert.notEqual(madani.verses[0].text, first.verses[0].text);
+    assert.equal(madani.verses[0].text, 'بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ', 'QPC text without the trailing verse number');
     assert.equal((await getMushafReaderState('owner', 'madani-hafs')).revision, 0);
     await assert.rejects(setMushafReaderState('owner', 'madani-hafs', { page: 1, verseKey: '2:1', revision: 0 }), (e: any) => e.statusCode === 400);
     await assert.rejects(setMushafReaderState('owner', 'madani-hafs', { page: 1, verseKey: '1:1', revision: 8 }), (e: any) => e.statusCode === 409);
