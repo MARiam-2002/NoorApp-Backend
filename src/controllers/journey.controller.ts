@@ -4,6 +4,7 @@ import { ErrorCodes, HttpStatus } from '../config';
 import { AppError } from '../lib/errors';
 import { asyncHandler } from '../middleware/common';
 import { sendSuccess } from '../shared/utils/response';
+import { dateSchema } from '../shared/utils/zakat';
 import {
   getTodayJourney,
   getJourneyProgress as getJourneyProgressService,
@@ -15,6 +16,7 @@ import {
   updateAdhkar,
   updateSadaqah,
   getSadaqahToday,
+  setPrayerForDay,
   togglePrayer,
 } from '../services/journey.service';
 
@@ -259,6 +261,26 @@ export const getSadaqah = asyncHandler(async (req: Request, res: Response) => {
 
   const data = await getSadaqahToday(userId);
   sendSuccess(res, data, 'Sadaqah retrieved successfully', req);
+});
+
+export const putPrayerForDay = asyncHandler(async (req: Request, res: Response) => {
+  const userId = req.user?.sub;
+
+  if (!userId) {
+    throw new AppError(
+      'Authentication required',
+      HttpStatus.UNAUTHORIZED,
+      ErrorCodes.UNAUTHORIZED,
+    );
+  }
+
+  const date = dateSchema.safeParse(req.params.date);
+  if (!date.success) {
+    throw new AppError('Invalid calendar date', HttpStatus.BAD_REQUEST, ErrorCodes.VALIDATION_ERROR);
+  }
+  const { completed } = req.body as { completed: boolean };
+  const data = await setPrayerForDay(userId, date.data, String(req.params.prayer ?? ''), completed);
+  sendSuccess(res, data, 'Prayer updated successfully', req);
 });
 
 export const patchPrayer = asyncHandler(async (req: Request, res: Response) => {

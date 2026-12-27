@@ -19,6 +19,7 @@ import {
   updateQuranPagesHandler,
   patchSadaqah,
   patchPrayer,
+  putPrayerForDay,
 } from '../controllers/journey.controller';
 
 const quranPagesSetSchema = z.object({
@@ -86,6 +87,8 @@ const prayerSchema = z.object({
     ),
   completed: z.boolean().optional().default(true),
 });
+
+const prayerForDaySchema = z.object({ completed: z.boolean() });
 
 export const journeyRouter = Router();
 journeyRouter.use((_req, res, next) => { res.setHeader('Cache-Control', 'private, no-store'); next(); });
@@ -602,3 +605,34 @@ journeyRouter.patch('/sadaqah', authenticate, validate(sadaqahSchema), patchSada
  *         $ref: '#/components/responses/Unauthorized'
  */
 journeyRouter.patch('/prayer', authenticate, validate(prayerSchema), patchPrayer);
+
+/**
+ * @openapi
+ * /journey/prayers/{date}/{prayer}:
+ *   put:
+ *     tags: ['Journey']
+ *     summary: تسجيل صلاة في يومها (لعلامات اتعملت من غير نت)
+ *     description: >
+ *       يسجل العلامة على اليوم المذكور نفسه، من النهارده لحد 7 أيام فاتوا. طلب مكرر بنفس القيمة لا يغير شيئًا.
+ *     security: [ { bearerAuth: [] } ]
+ *     parameters:
+ *       - { in: path, name: date, required: true, schema: { type: string, format: date } }
+ *       - { in: path, name: prayer, required: true, schema: { type: string, enum: [FAJR, DHUHR, ASR, MAGHRIB, ISHA] } }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [completed]
+ *             properties:
+ *               completed: { type: boolean }
+ *     responses:
+ *       200:
+ *         description: تم التحديث (نفس شكل رد PATCH /journey/prayer)
+ *       400:
+ *         description: تاريخ أو صلاة غير صحيحة
+ *       401:
+ *         $ref: '#/components/responses/Unauthorized'
+ */
+journeyRouter.put('/prayers/:date/:prayer', authenticate, validate(prayerForDaySchema), putPrayerForDay);

@@ -10,7 +10,7 @@ import { prisma } from '../lib/prisma';
 import { charityExperience, getZakatHomeTile } from './zakat.service';
 import { getDailyQuranGoal } from './quran-daily-goal.service';
 import { personalizeChallengeTemplate } from '../shared/utils/challenge-personalize';
-import { calendarDayOfYear, getUserLocalCalendarDay } from '../shared/utils/user-local-date';
+import { calendarDayOfYear, dateOnlyFromDayKey, getUserLocalCalendarDay } from '../shared/utils/user-local-date';
 import { dailyChallengeProgress } from '../utils/challenge';
 import {
   FALLBACK_CHALLENGE,
@@ -542,10 +542,37 @@ async function getTodayJourneyLegacy(userId: string) {
   };
 }
 
+/** How far back a mark made offline may still be filed on its own day. */
+const LATE_PRAYER_MARK_DAYS = 7;
+
+/**
+ * Files a prayer mark on the day it was made. The app sends this for marks made without a connection, so last night's
+ * Isha is never recorded as today's.
+ */
+export async function setPrayerForDay(
+  userId: string,
+  dayKey: string,
+  prayerKeyRaw: string,
+  completed: boolean,
+) {
+  const { date: today } = await getUserLocalCalendarDay(userId);
+  const day = dateOnlyFromDayKey(dayKey);
+  const daysAgo = Math.round((today.getTime() - day.getTime()) / 86_400_000);
+  if (daysAgo < 0 || daysAgo > LATE_PRAYER_MARK_DAYS) {
+    throw new AppError(
+      `The date must be today or one of the last ${LATE_PRAYER_MARK_DAYS} days`,
+      HttpStatus.BAD_REQUEST,
+      ErrorCodes.VALIDATION_ERROR,
+    );
+  }
+  return togglePrayer(userId, prayerKeyRaw, completed, day);
+}
+
 export async function togglePrayer(
   userId: string,
   prayerKeyRaw: string,
   completed: boolean = true,
+  day?: Date,
 ) {
   const prayerKey = parsePrayerKey(prayerKeyRaw);
   if (!prayerKey) {
@@ -556,7 +583,7 @@ export async function togglePrayer(
     );
   }
 
-  const { date } = await getUserLocalCalendarDay(userId);
+  const date = day ?? (await getUserLocalCalendarDay(userId)).date;
   const meta = PRAYER_META[prayerKey];
 
   if (completed) {
